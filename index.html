@@ -251,6 +251,15 @@ h1{margin:0;font:700 clamp(32px,9vw,38px)/1.08 var(--sans);letter-spacing:-.025e
 .mb.red,.mb.red svg{color:var(--red)}
 .mb.red.sure{background:var(--red);color:#fff}.mb.red.sure svg{color:#fff}
 #copyBox{display:none;margin-top:12px;min-height:140px}
+.msec{display:flex;align-items:center;gap:8px;margin:20px 4px 8px;font-size:15px;font-weight:600;color:var(--ink2)}
+.badge{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--field);color:var(--ink2)}
+.badge.on{background:color-mix(in srgb,#34c759 22%,transparent);color:color-mix(in srgb,#34c759 70%,var(--ink))}
+.kibox{border-radius:20px;background:var(--field);padding:14px}
+.kip{margin:0 0 10px;font-size:15px}
+.kin{width:100%;min-height:48px;border:0;border-radius:14px;padding:0 14px;background:var(--glass2);font:16px var(--round);outline:0}
+.kibtn{display:flex;gap:8px;margin-top:4px}.kibtn .go{flex:1}
+.kidel{min-height:54px;margin-top:12px;padding:0 18px;border-radius:999px;color:var(--red);font-weight:600;background:var(--glass2)}
+.kinote{margin:12px 2px 0;font-size:13px;color:var(--ink2)}
 .about{margin:14px 4px 0;font-size:13px;color:var(--ink2)}
 </style>
 
@@ -280,6 +289,13 @@ h1{margin:0;font:700 clamp(32px,9vw,38px)/1.08 var(--sans);letter-spacing:-.025e
     <button class="mb red" id="clearAll" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg><span id="clearLbl">Alle Zettel löschen</span></button>
   </div>
   <textarea class="ta" id="copyBox" readonly aria-label="Übersicht als Text"></textarea>
+  <h4 class="msec">KI-Erkennung <span id="kiBadge" class="badge">aus</span></h4>
+  <div class="kibox">
+    <p class="kip" id="kiState">Mit einem Anthropic-API-Schlüssel liest Claude die Fotos – deutlich genauer als die eingebaute Erkennung. Ohne Schlüssel wird die eingebaute Erkennung genutzt.</p>
+    <input class="kin" id="kiKey" type="password" placeholder="API-Schlüssel (sk-ant-…)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Anthropic API-Schlüssel">
+    <div class="kibtn"><button class="go" id="kiSave" type="button">Speichern &amp; prüfen</button><button class="kidel" id="kiDel" type="button">Entfernen</button></div>
+    <p class="kinote">Das Foto wird dafür an Anthropic gesendet und über dein API-Konto abgerechnet (etwa 1 Cent pro Zettel). Der Schlüssel bleibt nur auf diesem Gerät. Schlüssel gibt es unter console.anthropic.com – am besten mit Ausgabenlimit.</p>
+  </div>
   <p class="about">Tipp: In Safari auf „Teilen“ → „Zum Home-Bildschirm“ tippen – dann öffnet sich der Rechner wie eine App.</p>
 </section>
 
@@ -449,31 +465,36 @@ function makeParser(uid,lastCur,today){
     if(lc>-1&&ld>-1){s=lc>ld?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'')}else if(lc>-1){s=s.replace(',','.')}
     const v=parseFloat(s);return isFinite(v)?v:0};
   const W=w=>new RegExp('(^|[^a-zäöüß])('+w+')(?![a-zäöüß])','i');
-  const TOT=W('gesamt|gesamtbetrag|summe|total|grand total|zu zahlen|amount due|balance due|endbetrag|to pay|net to pay|total due');
-  const SUBT=W('zwischensumme|subtotal|sub total|sub-total|zw\\.? ?summe');
-  const PAY=W('bar|cash|geg\\.?|gegeben|tendered|r[üu]e?ckgeld|change|karte|kartenzahlung|card|visa|mastercard|master|maestro|amex|ec|girocard|paid|payment|zahlung|bezahlt|kredit|debit|credit');
-  const TAX=W('mwst|ust|vat|tva|steuer|tax|netto|brutto|incl\\.?|inkl\\.?');
-  const ADDTAX=W('city tax|tourist tax|kurtaxe|tourism tax|levy');
-  const INFO=W('tel|fax|datum|date|uhrzeit|time|bon-?nr|bon|beleg|invoice|rechnung|bill no|table|tisch|kellner|waiter|cashier|kasse|covers|guests|tse|ust-?id|st-?nr|brn|vat no|iban');
-  const CUR=/^(?:€|eur|euro|rs\.?|mur|\$|usd|[a-d]|[12]|\*+|#)$/i;
+  /* Steuer-/Netto-Zeilen: deutsche Wortstämme auch in zusammengesetzten Wörtern (Nettoumsatz, Steuersumme, MwSt-Betrag …) */
+  const TAXS=/(netto|brutto|steuer|mwst|mw\.\s?st|umsatz)/i, TAXW=W('vat|tva|tax|ust|iva|gst');
+  const TAXP=/(inkl|exkl|incl|excl|enthalten|included)/i;
+  const isTax=s=>TAXS.test(s)||TAXW.test(s)||(TAXP.test(s)&&/%/.test(s));
+  const SUBT=/(zwischensumme|zw\.?\s?-?summe|sub\s?-?total)/i;
+  const TOT=/(gesamt|endsumme|endbetrag|zu zahlen|total|summe|amount due|balance due|to pay|grand)/i;
+  const PAY=new RegExp(W('bar|cash|geg\\.?|change|karte|card|visa|mastercard|master|maestro|amex|ec|girocard|paid|payment|kredit|debit|credit|tendered').source+'|zahlung|gegeben|r[üu]e?ckgeld|wechselgeld|bezahlt','i');
+  const INFO=new RegExp(W('tel|fax|datum|date|uhrzeit|time|bon|beleg|invoice|bill no|table|tisch|kellner|waiter|cashier|kasse|covers|guests|tse|iban|nr').source+'|telefon|telefax|rechnung|bon-?nr|beleg-?nr|st\\.?\\s?-?nr|ust-?id|kassierer|bediente','i');
+  const ADDTAX=/(city tax|tourist tax|kurtaxe|tourism tax|levy|ortstaxe)/i;
+  const AFTER=/(service|bedienung|trinkgeld|\btip\b|gratuity|city tax|tourist tax|kurtaxe|levy)/i;
+  const CUR=/^(?:€|£|eur|euro|rs\.?|mur|\$|usd|[a-d]|[12]|\*+|#)$/i;
   const fixTok=t=>/\d.*\d/.test(t)?t.replace(/[oO]/g,'0').replace(/[lI|]/g,'1').replace(/[sS]/g,'5'):t;
   const PRICE=/^[-–]?(?:\d{1,3}(?:[.,' ]\d{3})+|\d+)[.,]\d{2}[-–]?$/;
+  const letters=s=>(String(s).match(/[a-zäöüß]/gi)||[]).length;
   function priceOf(line){
     let l=line.replace(/(\d)\s*([.,])\s*(\d{2})(?!\d)/g,'$1$2$3');
     let t=l.split(/\s+/).filter(Boolean);
     let curBefore=false;
     while(t.length&&CUR.test(t[t.length-1]))t.pop();
     if(!t.length)return null;
-    let last=t[t.length-1].replace(/^(?:€|\$|rs\.?|mur)/i,'').replace(/(?:€|eur|[a-d]|\*)$/i,'');
+    let last=t[t.length-1].replace(/^[(\[{]+/,'').replace(/^(?:€|£|\$|rs\.?|mur)/i,'').replace(/(?:€|£|eur|[a-d]|\*)$/i,'');
     last=fixTok(last);
     let v=null;
     if(PRICE.test(last)){v=num(last);if(/[-–]/.test(last))v=-Math.abs(v)}
     else if(/^\d{2,6}$/.test(last)&&t.length>1&&/^(?:rs\.?|mur|€|eur)$/i.test(t[t.length-2])){v=+last;curBefore=true}
     if(v==null)return null;
     t.pop();if(curBefore)t.pop();
-    while(t.length&&CUR.test(t[t.length-1]))t.pop();
-    const rest=[];while(t.length&&/^[\d.,x×*@%\-–:]+$/i.test(t[t.length-1]))rest.unshift(t.pop());
-    let name=t.join(' ').replace(/[.:\-–_*=]+$/,'').replace(/^[^\p{L}\p{N}]+/u,'').trim();
+    const rest=[];
+    while(t.length&&(CUR.test(t[t.length-1])||/^[\d.,x×*@%\-–:£€$]+$/i.test(t[t.length-1])))rest.unshift(t.pop());
+    let name=t.join(' ').replace(/[.:\-–_*=]+$/,'').replace(/^[^\p{L}\p{N}]+/u,'').replace(/\s+[Il|i!]$/,'').trim();
     const q=(rest.join(' ')).match(/^(\d{1,3})\s*[x×*]/i);
     if(q&&!/^\d+\s*[x×*]/i.test(name))name=q[1]+'× '+name;
     return {v,name,line:l};
@@ -482,28 +503,30 @@ function makeParser(uid,lastCur,today){
     const lines=String(text||'').split(/\r?\n/).map(l=>l.replace(/[|]{2,}/g,' ').replace(/\s+/g,' ').trim()).filter(Boolean);
     const all=String(text||'');
     const cur=/(\bRs\.?\s?\d|\bMUR\b|rupee)/i.test(all)?'MUR':/(€|\bEUR\b)/i.test(all)?'EUR':/(\$|\bUSD\b)/.test(all)?'USD':lastCur();
-    const items=[],totals=[],extra=[];let seenTotal=false;
+    const items=[],totals=[],extra=[],after=[];let seenTotal=false;
     for(const l of lines){
-      const p=priceOf(l);if(!p)continue;
+      const p=priceOf(l);
+      if(!p){ if(items.length&&TOT.test(l)&&!SUBT.test(l)&&!isTax(l)&&!PAY.test(l))seenTotal=true; continue }
       const nm=p.name;
       if(SUBT.test(nm))continue;
-      if(TOT.test(nm)&&!TAX.test(nm)){totals.push(p.v);seenTotal=true;continue}
+      const addTax=ADDTAX.test(nm);
+      if(!addTax&&isTax(nm)){if(!seenTotal&&!/(incl|inkl|enth|included)/i.test(nm))extra.push({id:uid(),n:nm.slice(0,120),p:p.v});continue}
+      if(TOT.test(nm)){totals.push(p.v);if(items.length)seenTotal=true;continue}
       if(PAY.test(nm)||INFO.test(nm))continue;
-      if(TAX.test(nm)&&!ADDTAX.test(nm)){if(!/(incl|inkl|enth|included)/i.test(nm))extra.push({id:uid(),n:nm.slice(0,120),p:p.v});continue}
-      if(seenTotal&&!/[a-zäöüß]{3}/i.test(nm))continue;
-      if(!/[a-zäöüß]{2}/i.test(nm))continue;
-      if(seenTotal&&TOT.test(nm))continue;
+      if(letters(nm)<3)continue;
+      if(seenTotal){if(AFTER.test(nm))after.push({id:uid(),n:nm.slice(0,120),p:p.v});continue}
       items.push({id:uid(),n:nm.slice(0,120),p:p.v});
     }
     /* Belege, auf denen fast alle Preise auf ,00 enden: ,08 und ,06 sind dort Lesefehler der 0 */
-    const allP=[...items.map(i=>i.p),...totals,...extra.map(e=>e.p)];
+    const allP=[...items.map(i=>i.p),...totals,...extra.map(e=>e.p),...after.map(e=>e.p)];
     const cents=v=>Math.round(Math.abs(v)*100)%100;
     if(allP.length>=4&&allP.filter(v=>cents(v)===0).length>=Math.max(3,allP.length*.6)){
       const fix=v=>{const c=cents(v);return c===8||c===6?Math.sign(v)*Math.floor(Math.abs(v)+1e-9):v};
-      for(const it of items)it.p=fix(it.p);for(const e of extra)e.p=fix(e.p);for(let i=0;i<totals.length;i++)totals[i]=fix(totals[i]);
+      for(const it of items)it.p=fix(it.p);for(const e of extra)e.p=fix(e.p);for(const e of after)e.p=fix(e.p);for(let i=0;i<totals.length;i++)totals[i]=fix(totals[i]);
     }
     const sum=a=>Math.round(a.reduce((s,i)=>s+i.p,0)*100)/100;
     const eq=(a,b)=>Math.abs(a-b)<0.015;
+    if(after.length&&totals.length>1){const mx=Math.max(...totals),S0=sum(items);if(eq(S0+sum(after),mx))items.push(...after)}
     let printed=null;
     if(totals.length){const S=sum(items);printed=totals.find(t=>eq(t,S))??Math.max(...totals)}
     if(printed!=null&&items.length&&!eq(sum(items),printed)){
@@ -532,7 +555,7 @@ function makeParser(uid,lastCur,today){
       if(best)best.path.forEach((c,i)=>{items[i].p=c/100});
     }
     const SKIPN=/(receipt|rechnung|quittung|kassenbon|beleg|invoice|welcome|willkommen|bill|copy|kopie)/i;
-    const head=lines.slice(0,6).filter(l=>/[a-zäöü]{3}/i.test(l)&&!priceOf(l)&&!INFO.test(l)&&!/\d{3,}/.test(l));
+    const head=lines.slice(0,6).filter(l=>/[a-zäöü]{3}/i.test(l)&&!priceOf(l)&&!INFO.test(l)&&!/\d{3,}/.test(l)&&!/(www\.|https?:|\.(org|com|de|net|io|mu|at|ch)\b|@)/i.test(l));
     const name=((head.find(l=>!SKIPN.test(l))||head[0]||'').replace(/[^\p{L}\p{N}&'.,\-* ]/gu,'').trim()).slice(0,60);
     let date=today();
     let dm=all.match(/(\d{1,2})[./-](\d{1,2})[./-](20\d{2}|\d{2})(?!\d)/);
@@ -662,29 +685,95 @@ async function readPhoto(w,file,pre){
   }
   return best;
 }
+/* KI-Erkennung (optional, mit eigenem Anthropic-API-Schlüssel) */
+const KI_STORE='kassenzettel-ki',KI_MODEL='claude-sonnet-5-5';
+const kiKey=()=>{try{return localStorage.getItem(KI_STORE)||''}catch(e){return ''}};
+const KI_PROMPT=`Du bekommst das Foto eines Kassenzettels, Bons oder einer Rechnung (Hotel, Restaurant, Bar, Laden).
+Lies die berechneten Posten aus und antworte NUR mit JSON in genau dieser Form, ohne weiteren Text:
+{"name":"Name von Hotel/Geschäft oder leer","date":"JJJJ-MM-TT oder leer","currency":"ISO-4217-Code","items":[{"n":"Bezeichnung wie auf dem Zettel","p":12.5}],"total":123.45}
+Regeln:
+- "p" ist der Zeilenbetrag (Menge × Einzelpreis) als Zahl mit Punkt als Dezimaltrenner. Steht die Menge in einer eigenen Zeile (z. B. "2 x 2,40"), gehört sie zum folgenden Posten; schreibe sie vor die Bezeichnung ("2× Bitburger").
+- KEINE Posten sind: Zwischensumme, Summe/Total/Gesamt, Nettoumsatz, Umsatz exkl./inkl., Steuersumme, MwSt-/VAT-Ausweisungen, die schon im Preis enthalten sind, Zahlungsart (Bar, Karte, Visa), Gegeben, Rückgeld, Adressen, Telefon, Tisch, Rechnungsnummer.
+- Servicegebühr, Trinkgeld, City Tax und Steuern, die zusätzlich auf den Betrag kommen, sind eigene Posten. Rabatte sind negative Beträge.
+- "total" ist der tatsächlich zu zahlende Endbetrag als Zahl, sonst null.
+- currency: € = "EUR", Rs/MUR auf Mauritius = "MUR", $ = passender Dollar-Code. Wenn unklar: "EUR".
+- Ist kein Beleg erkennbar: "items":[].`;
+function kiBadge(){const k=kiKey(),b=$('#kiBadge');b.textContent=k?'an':'aus';b.classList.toggle('on',!!k);$('#kiKey').placeholder=k?'Schlüssel gespeichert (…'+k.slice(-4)+')':'API-Schlüssel (sk-ant-…)'}
+async function kiCall(content,maxTokens,key){
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),60000);
+  try{
+    const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:ctl.signal,
+      headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:KI_MODEL,max_tokens:maxTokens,messages:[{role:'user',content}]})});
+    if(!res.ok){const e=new Error('http '+res.status);e.status=res.status;throw e}
+    const j=await res.json();
+    return (j.content||[]).filter(p=>p&&p.type==='text').map(p=>p.text).join('');
+  }finally{clearTimeout(to)}
+}
+async function readAI(file,pre){
+  toast(pre+'Claude liest den Zettel …',{busy:true});
+  const img=await loadImg(file);
+  const W=img.naturalWidth||img.width,H=img.naturalHeight||img.height,k=Math.min(1,1568/Math.max(W,H));
+  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(W*k));c.height=Math.max(1,Math.round(H*k));
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);
+  const b64=c.toDataURL('image/jpeg',.88).split(',')[1];
+  const t=await kiCall([{type:'image',source:{type:'base64',media_type:'image/jpeg',data:b64}},{type:'text',text:KI_PROMPT}],2000,kiKey());
+  const m=t.match(/\{[\s\S]*\}/);if(!m)throw new Error('json');
+  const o=JSON.parse(m[0]);
+  const items=(Array.isArray(o.items)?o.items:[]).filter(i=>i&&(i.n||i.p)).map(i=>({id:uid(),n:String(i.n||'').slice(0,120),p:typeof i.p==='number'&&isFinite(i.p)?i.p:num(i.p)}));
+  if(!items.length)throw new Error('empty');
+  const tot=o.total==null||o.total===''?null:(typeof o.total==='number'?o.total:num(o.total));
+  return {id:uid(),name:String(o.name||'').slice(0,80),date:/^\d{4}-\d{2}-\d{2}$/.test(o.date||'')?o.date:today(),
+    cur:/^[A-Za-z]{3}$/.test(o.currency||'')?o.currency.toUpperCase():lastCur(),items,printed:tot!=null&&isFinite(tot)?tot:null,ki:true};
+}
+$('#kiSave').addEventListener('click',async()=>{
+  const v=$('#kiKey').value.trim();
+  if(!v){toast(kiKey()?'Es ist bereits ein Schlüssel gespeichert.':'Bitte zuerst den API-Schlüssel einfügen.',{err:!kiKey()});return}
+  if(!/^sk-ant-/.test(v)){toast('Das sieht nicht wie ein Anthropic-Schlüssel aus (beginnt mit „sk-ant-“).',{err:true});return}
+  toast('Schlüssel wird geprüft …',{busy:true});
+  try{await kiCall([{type:'text',text:'Antworte nur mit: ok'}],5,v);
+    try{localStorage.setItem(KI_STORE,v)}catch(e){}
+    $('#kiKey').value='';kiBadge();toast('✓ KI-Erkennung ist aktiv.')}
+  catch(err){
+    if(err.status===401||err.status===403)toast('Der Schlüssel wurde abgelehnt. Bitte prüfen.',{err:true});
+    else if(err.status===429||err.status===529)toast('Anthropic ist gerade ausgelastet – bitte gleich nochmal versuchen.',{err:true});
+    else if(err.status===400)toast('Anfrage abgelehnt (400). Ist auf dem API-Konto Guthaben vorhanden?',{err:true});
+    else toast('Keine Verbindung zu Anthropic. Internet prüfen.',{err:true});
+  }
+});
+$('#kiDel').addEventListener('click',()=>{try{localStorage.removeItem(KI_STORE)}catch(e){}$('#kiKey').value='';kiBadge();toast('Schlüssel entfernt – es wird die eingebaute Erkennung genutzt.')});
+kiBadge();
+
 $('#file').addEventListener('change',async e=>{
   const files=[...e.target.files];e.target.value='';if(!files.length)return;
-  toast('Texterkennung wird vorbereitet …',{busy:true});
-  let w;
-  onProg=m=>{if(/load|init/i.test(m.status||''))toast('Texterkennung wird vorbereitet (nur beim ersten Mal) …',{busy:true,p:m.progress||0})};
-  try{w=await getWorker()}
-  catch(err){worker=null;tess=null;
-    toast('Die Texterkennung kann hier nicht starten. In der Claude-Vorschau und in WhatsApp ist das gesperrt – bitte den Link in Safari oder Chrome öffnen (Internet nötig).',{err:true});return}
-  let ok=0,fail=0,cnt=0,match=0,noTotal=0;
+  let w=null,engineFail=false,kiNote='';
+  const ensureW=async()=>{if(w)return w;if(engineFail)throw new Error('engine');
+    toast('Texterkennung wird vorbereitet …',{busy:true});
+    onProg=m=>{if(/load|init/i.test(m.status||''))toast('Texterkennung wird vorbereitet (nur beim ersten Mal) …',{busy:true,p:m.progress||0})};
+    try{w=await getWorker();return w}catch(err){worker=null;tess=null;engineFail=true;throw new Error('engine')}};
+  let ok=0,fail=0,cnt=0,match=0,noTotal=0,viaKI=0;
   for(let i=0;i<files.length;i++){
     const pre=files.length>1?`Zettel ${i+1}/${files.length} · `:'';
-    try{
-      const r=await readPhoto(w,files[i],pre);
-      if(r&&r.items.length){addReceipt(r);ok++;cnt+=r.items.length;if(r.printed==null)noTotal++;else if(fits(r))match++}
-      else fail++;
-    }catch(err){fail++}
+    let r=null;
+    if(kiKey()){
+      try{r=await readAI(files[i],pre);viaKI++}
+      catch(err){r=null;kiNote=err.status===401||err.status===403?'KI-Schlüssel abgelehnt':err.status===429||err.status===529?'KI ausgelastet':err.message==='empty'?'KI fand keine Posten':'KI nicht erreichbar'}
+    }
+    if(!r){
+      try{const ww=await ensureW();r=await readPhoto(ww,files[i],pre)}
+      catch(err){if(err&&err.message==='engine'){r=null}else r=null}
+    }
+    if(r&&r.items.length){addReceipt(r);ok++;cnt+=r.items.length;if(r.printed==null)noTotal++;else if(fits(r))match++}
+    else fail++;
   }
   onProg=null;
-  if(!ok)toast('Auf dem Foto wurden keine Posten erkannt. Tipp: Zettel flach hinlegen, von oben und hell fotografieren, so dass er das Bild ausfüllt.',{err:true});
-  else if(fail)toast(`${ok} Zettel übernommen, ${fail} nicht lesbar.`,{err:true});
-  else if(match===ok)toast(`✓ ${cnt} Posten erkannt – die Summe stimmt mit dem Zettel überein.`);
-  else if(match+noTotal===ok)toast(`${cnt} Posten erkannt – bitte kurz prüfen.`);
-  else toast(`${cnt} Posten erkannt – die Summe weicht vom Zettel ab. Bitte die markierten Zettel prüfen.`,{err:true});
+  const tail=kiNote?` (${kiNote} – eingebaute Erkennung genutzt)`:'';
+  if(!ok&&engineFail)toast('Die Texterkennung kann hier nicht starten. In der Claude-Vorschau und in WhatsApp ist das gesperrt – bitte den Link in Safari oder Chrome öffnen (Internet nötig).'+tail,{err:true});
+  else if(!ok)toast('Auf dem Foto wurden keine Posten erkannt. Tipp: Zettel flach hinlegen, von oben und hell fotografieren, so dass er das Bild ausfüllt.'+tail,{err:true});
+  else if(fail)toast(`${ok} Zettel übernommen, ${fail} nicht lesbar.`+tail,{err:true});
+  else if(match===ok)toast(`✓ ${cnt} Posten erkannt – die Summe stimmt mit dem Zettel überein.`+tail,{err:!!kiNote});
+  else if(match+noTotal===ok)toast(`${cnt} Posten erkannt – bitte kurz prüfen.`+tail,{err:!!kiNote});
+  else toast(`${cnt} Posten erkannt – die Summe weicht vom Zettel ab. Bitte die markierten Zettel prüfen.`+tail,{err:true});
 });
 
 draw();onScroll();
